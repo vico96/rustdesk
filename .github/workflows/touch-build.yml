@@ -1,0 +1,14 @@
+name: Touch-Scroll Build (manuell)
+
+# Startet RustDesks offiziellen Flutter-Build fuer diesen Branch.
+# Ergebnis: Artefakte (u. a. unsignierte Windows-Version) am Workflow-Lauf.
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    uses: ./.github/workflows/flutter-build.yml
+    secrets: inherit
+    with:
+      upload-artifact: true
+      upload-tag: "touch-scroll"

@@ -417,6 +417,7 @@ class _GeneralState extends State<_General> {
       children: [
         if (!isWeb) service(),
         theme(),
+        if (!bind.isIncomingOnly()) touchScreen(),
         _Card(title: 'Language', children: [language()]),
         if (!isWeb) hwcodec(),
         if (!isWeb) audio(context),
@@ -489,6 +490,33 @@ class _GeneralState extends State<_General> {
           value: 'system',
           groupValue: current,
           label: 'Follow System',
+          onChanged: isOptFixed ? null : onChanged),
+    ]);
+  }
+
+  Widget touchScreen() {
+    final current = bind.mainGetLocalOption(key: kOptionTouchScreenMode) ==
+            kTouchScreenModeMouse
+        ? kTouchScreenModeMouse
+        : kTouchScreenModeScroll;
+    onChanged(String value) async {
+      await bind.mainSetLocalOption(
+          key: kOptionTouchScreenMode,
+          value: value == kTouchScreenModeMouse ? kTouchScreenModeMouse : '');
+      setState(() {});
+    }
+
+    final isOptFixed = isOptionFixed(kOptionTouchScreenMode);
+    return _Card(title: 'touch-screen-title', children: [
+      _Radio<String>(context,
+          value: kTouchScreenModeScroll,
+          groupValue: current,
+          label: 'touch-screen-mode-scroll',
+          onChanged: isOptFixed ? null : onChanged),
+      _Radio<String>(context,
+          value: kTouchScreenModeMouse,
+          groupValue: current,
+          label: 'touch-screen-mode-mouse',
           onChanged: isOptFixed ? null : onChanged),
     ]);
   }

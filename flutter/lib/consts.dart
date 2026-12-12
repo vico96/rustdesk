@@ -451,6 +451,13 @@ const kRemoteImageQualityCustom = 'custom';
 
 const kIgnoreDpi = true;
 
+/// Local option: how a touch screen on this (controlling) desktop drives the
+/// remote mouse. '' or 'scroll': swipe scrolls; 'mouse': swipe drags with the
+/// left button (original behavior).
+const String kOptionTouchScreenMode = 'touch-screen-mode';
+const String kTouchScreenModeScroll = 'scroll';
+const String kTouchScreenModeMouse = 'mouse';
+
 const Set<PointerDeviceKind> kTouchBasedDeviceKinds = {
   PointerDeviceKind.touch,
   PointerDeviceKind.stylus,

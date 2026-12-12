@@ -834,5 +834,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable Unicode input", "Unicode-Eingabe aktivieren"),
         ("unicode-input-tip", "Unicode-Text erfassen, der von Werkzeugen wie KeePassXC Auto-Type gesendet wird. Erfordert Eingabequelle 1."),
         ("Remote terminal access requires an active desktop session", "Der Fernzugriff auf das Terminal erfordert eine aktive Desktop-Sitzung"),
+        ("touch-screen-title", "Touchscreen (beim Steuern eines entfernten Geräts)"),
+        ("touch-screen-mode-scroll", "Wischen scrollt. Lange drücken und bewegen zieht oder markiert, lange drücken ohne Bewegung ist ein Rechtsklick"),
+        ("touch-screen-mode-mouse", "Wischen zieht mit gedrückter linker Maustaste (bisheriges Verhalten)"),
     ].iter().cloned().collect();
 }

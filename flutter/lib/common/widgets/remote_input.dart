@@ -93,6 +93,54 @@ class _RawTouchGestureDetectorRegionState
   double _mouseScrollIntegral = 0; // mouse scroll speed controller
   double _scale = 1;
 
+  // Desktop touch screen (e.g. Windows laptop with touch display):
+  //   one-finger swipe        -> mouse wheel scroll (natural direction)
+  //   long press, then move   -> left button drag (select text, move things)
+  //   long press, no move     -> right click
+  static const double _kTouchScrollStep = 20.0; // logical px per wheel step
+  bool _touchScrollActive = false;
+  double _touchScrollAccX = 0;
+  double _touchScrollAccY = 0;
+  int _touchScrollAxis = 0; // 0: undecided, 1: vertical, 2: horizontal
+  bool _touchLongPressPending = false;
+  bool _touchLongPressDragging = false;
+
+  bool get _desktopTouchScroll =>
+      (isDesktop || isWebDesktop) &&
+      !widget.isCamera &&
+      !ffiModel.isPeerMobile &&
+      bind.mainGetLocalOption(key: kOptionTouchScreenMode) !=
+          kTouchScreenModeMouse;
+
+  Future<void> _touchScrollBy(Offset delta) async {
+    _touchScrollAccX += delta.dx;
+    _touchScrollAccY += delta.dy;
+    if (_touchScrollAxis == 0) {
+      if (_touchScrollAccY.abs() < _kTouchScrollStep &&
+          _touchScrollAccX.abs() < _kTouchScrollStep) {
+        return;
+      }
+      _touchScrollAxis =
+          _touchScrollAccY.abs() >= _touchScrollAccX.abs() ? 1 : 2;
+    }
+    final acc = _touchScrollAxis == 1 ? _touchScrollAccY : _touchScrollAccX;
+    final steps = (acc / _kTouchScrollStep).truncate();
+    if (steps == 0) return;
+    // Same sign convention as the physical wheel path in InputModel:
+    // finger moves up (negative delta) -> negative value -> page scrolls down.
+    final x = _touchScrollAxis == 2 ? steps : 0;
+    final y = _touchScrollAxis == 1 ? steps : 0;
+    if (_touchScrollAxis == 1) {
+      _touchScrollAccY -= steps * _kTouchScrollStep;
+    } else {
+      _touchScrollAccX -= steps * _kTouchScrollStep;
+    }
+    await bind.sessionSendMouse(
+        sessionId: sessionId,
+        msg: json.encode(
+            inputModel.modify({'type': 'wheel', 'x': '$x', 'y': '$y'})));
+  }
+
   // Workaround tap down event when two fingers are used to scale(mobile)
   TapDownDetails? _lastTapDownDetails;
 
@@ -255,6 +303,22 @@ class _RawTouchGestureDetectorRegionState
     if (isNotTouchBasedDevice()) {
       return;
     }
+    if (_desktopTouchScroll && handleTouch) {
+      final wasDragging = _touchLongPressDragging;
+      final wasPending = _touchLongPressPending;
+      _touchLongPressDragging = false;
+      _touchLongPressPending = false;
+      if (wasDragging) {
+        await inputModel.tapUp(MouseButtons.left);
+      } else if (wasPending) {
+        final isMoved = await ffi.cursorModel
+            .move(_cacheLongPressPosition.dx, _cacheLongPressPosition.dy);
+        if (isMoved) {
+          await inputModel.tap(MouseButtons.right);
+        }
+      }
+      return;
+    }
     if (handleTouch) {
       await inputModel.tapUp(MouseButtons.left);
     }
@@ -263,6 +327,14 @@ class _RawTouchGestureDetectorRegionState
   // for mobiles
   onLongPress() async {
     if (isNotTouchBasedDevice()) {
+      return;
+    }
+    if (_desktopTouchScroll && handleTouch) {
+      // Decide on release (right click) or on first move (left drag).
+      if (ffi.cursorModel.isInRemoteRect(_cacheLongPressPosition)) {
+        _touchLongPressPending = true;
+        _touchLongPressDragging = false;
+      }
       return;
     }
     if (!ffi.ffiModel.isPeerMobile) {
@@ -286,6 +358,23 @@ class _RawTouchGestureDetectorRegionState
   }
 
   onLongPressMoveUpdate(LongPressMoveUpdateDetails d) async {
+    if (_desktopTouchScroll &&
+        handleTouch &&
+        !isNotTouchBasedDevice() &&
+        (_touchLongPressPending || _touchLongPressDragging)) {
+      if (!ffi.cursorModel.isInRemoteRect(d.localPosition)) {
+        return;
+      }
+      if (!_touchLongPressDragging) {
+        _touchLongPressPending = false;
+        _touchLongPressDragging = true;
+        await ffi.cursorModel
+            .move(_cacheLongPressPosition.dx, _cacheLongPressPosition.dy);
+        await inputModel.sendMouse('down', MouseButtons.left);
+      }
+      await ffi.cursorModel.move(d.localPosition.dx, d.localPosition.dy);
+      return;
+    }
     if (!ffiModel.isPeerMobile || isNotTouchBasedDevice()) {
       return;
     }
@@ -371,6 +460,17 @@ class _RawTouchGestureDetectorRegionState
         return;
       }
 
+      if (_desktopTouchScroll) {
+        // The cursor was moved to the touch-down point above, so the wheel
+        // events go to the window under the finger.
+        _touchModePanStarted = true;
+        _touchScrollActive = true;
+        _touchScrollAccX = 0;
+        _touchScrollAccY = 0;
+        _touchScrollAxis = 0;
+        return;
+      }
+
       _touchModePanStarted = true;
       if (isDesktop || isWebDesktop) {
         ffi.cursorModel.trySetRemoteWindowCoords();
@@ -414,6 +514,10 @@ class _RawTouchGestureDetectorRegionState
     if (handleTouch && !_touchModePanStarted) {
       return;
     }
+    if (_touchScrollActive) {
+      await _touchScrollBy(d.delta);
+      return;
+    }
     // In relative mouse mode, send delta directly without position tracking.
     if (inputModel.relativeMouseMode.value) {
       await inputModel.sendMobileRelativeMouseMove(d.delta.dx, d.delta.dy);
@@ -424,6 +528,10 @@ class _RawTouchGestureDetectorRegionState
 
   onOneFingerPanEnd(DragEndDetails d) async {
     _touchModePanStarted = false;
+    if (_touchScrollActive) {
+      _touchScrollActive = false;
+      return;
+    }
     if (isNotTouchBasedDevice()) {
       return;
     }
@@ -444,6 +552,7 @@ class _RawTouchGestureDetectorRegionState
   // double-click problem on iPad with magic mouse.
   onOneFingerPanCancel() {
     _touchModePanStarted = false;
+    _touchScrollActive = false;
   }
 
   // scale + pan event
