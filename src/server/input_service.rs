@@ -2850,6 +2850,7 @@ mod peer_abs_sample_tests {
 /// press-and-hold opens the context menu, and so on.
 #[cfg(target_os = "windows")]
 mod native_touch {
+    use hbb_common::log;
     use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
