@@ -417,7 +417,6 @@ class _GeneralState extends State<_General> {
       children: [
         if (!isWeb) service(),
         theme(),
-        if (!bind.isIncomingOnly()) touchScreen(),
         _Card(title: 'Language', children: [language()]),
         if (!isWeb) hwcodec(),
         if (!isWeb) audio(context),
@@ -425,6 +424,7 @@ class _GeneralState extends State<_General> {
         if (!isWeb) WaylandCard(),
         other(),
         if (!bind.isIncomingOnly()) keyboardShortcuts(),
+        if (!bind.isIncomingOnly()) touchScreen(),
       ],
     ).marginOnly(bottom: _kListViewBottomMargin);
   }
@@ -495,19 +495,29 @@ class _GeneralState extends State<_General> {
   }
 
   Widget touchScreen() {
-    final current = bind.mainGetLocalOption(key: kOptionTouchScreenMode) ==
-            kTouchScreenModeMouse
-        ? kTouchScreenModeMouse
-        : kTouchScreenModeScroll;
+    final mode = bind.mainGetLocalOption(key: kOptionTouchScreenMode);
+    final current =
+        (mode == kTouchScreenModeMouse || mode == kTouchScreenModeNative)
+            ? mode
+            : kTouchScreenModeScroll;
     onChanged(String value) async {
       await bind.mainSetLocalOption(
           key: kOptionTouchScreenMode,
-          value: value == kTouchScreenModeMouse ? kTouchScreenModeMouse : '');
+          value: value == kTouchScreenModeScroll ? '' : value);
       setState(() {});
     }
 
     final isOptFixed = isOptionFixed(kOptionTouchScreenMode);
+    const stepKeys = ['25', '50', '75', '100', '125', '150', '200', '300'];
+    const stepDefault = '$kTouchScrollStepDefault';
+    var stepCurrent = bind.mainGetLocalOption(key: kOptionTouchScrollStep);
+    if (!stepKeys.contains(stepCurrent)) stepCurrent = stepDefault;
     return _Card(title: 'touch-screen-title', children: [
+      _Radio<String>(context,
+          value: kTouchScreenModeNative,
+          groupValue: current,
+          label: 'touch-screen-mode-native',
+          onChanged: isOptFixed ? null : onChanged),
       _Radio<String>(context,
           value: kTouchScreenModeScroll,
           groupValue: current,
@@ -518,6 +528,28 @@ class _GeneralState extends State<_General> {
           groupValue: current,
           label: 'touch-screen-mode-mouse',
           onChanged: isOptFixed ? null : onChanged),
+      if (current == kTouchScreenModeScroll)
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(translate('touch-scroll-step-label'))
+                .marginOnly(bottom: 6),
+            ComboBox(
+              keys: stepKeys,
+              values: stepKeys
+                  .map((k) => k == stepDefault
+                      ? '$k px (${translate('Default')})'
+                      : '$k px')
+                  .toList(),
+              initialKey: stepCurrent,
+              onChanged: (key) async {
+                await bind.mainSetLocalOption(
+                    key: kOptionTouchScrollStep,
+                    value: key == stepDefault ? '' : key);
+              },
+            ),
+          ],
+        ).marginOnly(left: _kContentHMargin, top: 8, bottom: 4),
     ]);
   }
 

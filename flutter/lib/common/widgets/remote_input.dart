@@ -93,52 +93,156 @@ class _RawTouchGestureDetectorRegionState
   double _mouseScrollIntegral = 0; // mouse scroll speed controller
   double _scale = 1;
 
-  // Desktop touch screen (e.g. Windows laptop with touch display):
-  //   one-finger swipe        -> mouse wheel scroll (natural direction)
-  //   long press, then move   -> left button drag (select text, move things)
-  //   long press, no move     -> right click
-  static const double _kTouchScrollStep = 20.0; // logical px per wheel step
+  // Desktop touch screen (e.g. Windows laptop with touch display), see the
+  // "touch-screen-mode" option in the general settings:
+  //   native: the finger is forwarded as a real touch contact and the remote
+  //           Windows handles it like its own touch screen (needs this build on
+  //           the remote side as well). Two fingers still zoom.
+  //   scroll (default): one-finger swipe -> mouse wheel under the finger,
+  //           long press + move -> left drag, long press -> right click.
+  //   mouse:  original behaviour (swipe = drag with left button down).
   bool _touchScrollActive = false;
+  double _touchScrollStepPx = kTouchScrollStepDefault.toDouble();
   double _touchScrollAccX = 0;
   double _touchScrollAccY = 0;
   int _touchScrollAxis = 0; // 0: undecided, 1: vertical, 2: horizontal
   bool _touchLongPressPending = false;
   bool _touchLongPressDragging = false;
 
-  bool get _desktopTouchScroll =>
-      (isDesktop || isWebDesktop) &&
-      !widget.isCamera &&
-      !ffiModel.isPeerMobile &&
-      bind.mainGetLocalOption(key: kOptionTouchScreenMode) !=
-          kTouchScreenModeMouse;
+  // Native touch forwarding state.
+  bool _nativeTouchBuilt = false;
+  final Set<int> _nativeTouchPointers = {};
+  int? _nativeTouchPointer;
+  Offset _nativeTouchLastPos = Offset.zero;
+  bool _nativeTouchSuspended = false;
 
+  bool get _desktopTouchCapable =>
+      (isDesktop || isWebDesktop) && !widget.isCamera && !ffiModel.isPeerMobile;
+
+  String get _touchScreenMode =>
+      bind.mainGetLocalOption(key: kOptionTouchScreenMode);
+
+  bool get _nativeTouchWanted =>
+      _desktopTouchCapable &&
+      _touchScreenMode == kTouchScreenModeNative &&
+      ffiModel.pi.platform == kPeerPlatformWindows;
+
+  // Native mode falls back to scrolling when the peer is not Windows.
+  bool get _desktopTouchScroll =>
+      _desktopTouchCapable &&
+      _touchScreenMode != kTouchScreenModeMouse &&
+      !_nativeTouchWanted;
+
+  double _readTouchScrollStep() {
+    final v = double.tryParse(
+            bind.mainGetLocalOption(key: kOptionTouchScrollStep)) ??
+        0;
+    return v >= 5 ? v : kTouchScrollStepDefault.toDouble();
+  }
+
+  // Scrolls by the finger movement. The distance is measured in remote screen
+  // pixels; one wheel notch (120 units) per `_touchScrollStepPx` pixels. A
+  // Windows peer takes high-resolution wheel deltas, so the page follows the
+  // finger smoothly instead of in notch-sized jumps.
   Future<void> _touchScrollBy(Offset delta) async {
-    _touchScrollAccX += delta.dx;
-    _touchScrollAccY += delta.dy;
+    final scale = ffi.canvasModel.scale;
+    final d = scale > 0 ? delta / scale : delta;
+    _touchScrollAccX += d.dx;
+    _touchScrollAccY += d.dy;
     if (_touchScrollAxis == 0) {
-      if (_touchScrollAccY.abs() < _kTouchScrollStep &&
-          _touchScrollAccX.abs() < _kTouchScrollStep) {
+      const lockDistance = 6.0;
+      if (_touchScrollAccY.abs() < lockDistance &&
+          _touchScrollAccX.abs() < lockDistance) {
         return;
       }
       _touchScrollAxis =
           _touchScrollAccY.abs() >= _touchScrollAccX.abs() ? 1 : 2;
     }
+    final step = _touchScrollStepPx;
     final acc = _touchScrollAxis == 1 ? _touchScrollAccY : _touchScrollAccX;
-    final steps = (acc / _kTouchScrollStep).truncate();
-    if (steps == 0) return;
+    final hiRes = ffiModel.pi.platform == kPeerPlatformWindows;
+    final int units;
+    final double consumed;
+    if (hiRes) {
+      units = (acc * 120 / step).truncate();
+      consumed = units * step / 120;
+    } else {
+      units = (acc / step).truncate();
+      consumed = units * step;
+    }
+    if (units == 0) return;
+    if (_touchScrollAxis == 1) {
+      _touchScrollAccY -= consumed;
+    } else {
+      _touchScrollAccX -= consumed;
+    }
     // Same sign convention as the physical wheel path in InputModel:
     // finger moves up (negative delta) -> negative value -> page scrolls down.
-    final x = _touchScrollAxis == 2 ? steps : 0;
-    final y = _touchScrollAxis == 1 ? steps : 0;
-    if (_touchScrollAxis == 1) {
-      _touchScrollAccY -= steps * _kTouchScrollStep;
-    } else {
-      _touchScrollAccX -= steps * _kTouchScrollStep;
-    }
+    final x = _touchScrollAxis == 2 ? units : 0;
+    final y = _touchScrollAxis == 1 ? units : 0;
     await bind.sessionSendMouse(
         sessionId: sessionId,
-        msg: json.encode(
-            inputModel.modify({'type': 'wheel', 'x': '$x', 'y': '$y'})));
+        msg: json.encode(inputModel.modify(
+            {'type': hiRes ? 'trackpad' : 'wheel', 'x': '$x', 'y': '$y'})));
+  }
+
+  bool _isTouchPointer(PointerEvent e) =>
+      kTouchBasedDeviceKinds.contains(e.kind);
+
+  void _nativeTouchSend(String type, Offset globalPos) {
+    _nativeTouchLastPos = globalPos;
+    inputModel.handlePointerEvent(kPointerEventKindTouch, type, globalPos);
+  }
+
+  void _nativeTouchLift() {
+    if (_nativeTouchPointer == null) return;
+    _nativeTouchPointer = null;
+    inputModel.handlePointerEvent(
+        kPointerEventKindTouch, kMouseEventTypePanEnd, _nativeTouchLastPos);
+  }
+
+  void _onNativePointerDown(PointerDownEvent e) {
+    if (!_isTouchPointer(e)) return;
+    lastDeviceKind = e.kind;
+    final wanted = _nativeTouchWanted;
+    if (wanted != _nativeTouchBuilt) {
+      // The option was changed in the settings: switch the gesture setup.
+      // It applies from the next touch on.
+      setState(() {});
+      return;
+    }
+    if (!wanted) return;
+    _nativeTouchPointers.add(e.pointer);
+    if (_nativeTouchPointers.length > 1) {
+      // More fingers: leave it to the two-finger gestures (zoom).
+      _nativeTouchLift();
+      _nativeTouchSuspended = true;
+      return;
+    }
+    if (_nativeTouchSuspended) return;
+    if (!ffi.cursorModel.isInRemoteRect(e.localPosition)) return;
+    _nativeTouchPointer = e.pointer;
+    _nativeTouchSend(kMouseEventTypePanStart, e.position);
+  }
+
+  void _onNativePointerMove(PointerMoveEvent e) {
+    if (_nativeTouchPointer == null || e.pointer != _nativeTouchPointer) {
+      return;
+    }
+    if (!ffi.cursorModel.isInRemoteRect(e.localPosition)) return;
+    // pan_start carries the absolute position; the remote side treats the
+    // first one as touch down and the following ones as moves.
+    _nativeTouchSend(kMouseEventTypePanStart, e.position);
+  }
+
+  void _onNativePointerEnd(PointerEvent e) {
+    _nativeTouchPointers.remove(e.pointer);
+    if (e.pointer == _nativeTouchPointer) {
+      _nativeTouchLift();
+    }
+    if (_nativeTouchPointers.isEmpty) {
+      _nativeTouchSuspended = false;
+    }
   }
 
   // Workaround tap down event when two fingers are used to scale(mobile)
@@ -167,10 +271,25 @@ class _RawTouchGestureDetectorRegionState
 
   @override
   Widget build(BuildContext context) {
-    return RawGestureDetector(
-      child: widget.child,
-      gestures: makeGestures(context),
+    _nativeTouchBuilt = _nativeTouchWanted;
+    return Listener(
+      onPointerDown: _onNativePointerDown,
+      onPointerMove: _onNativePointerMove,
+      onPointerUp: _onNativePointerEnd,
+      onPointerCancel: _onNativePointerEnd,
+      child: RawGestureDetector(
+        child: widget.child,
+        gestures: _nativeTouchBuilt
+            ? makeNativeTouchGestures()
+            : makeGestures(context),
+      ),
     );
+  }
+
+  @override
+  void dispose() {
+    _nativeTouchLift();
+    super.dispose();
   }
 
   bool isNotTouchBasedDevice() {
@@ -461,13 +580,15 @@ class _RawTouchGestureDetectorRegionState
       }
 
       if (_desktopTouchScroll) {
-        // The cursor was moved to the touch-down point above, so the wheel
-        // events go to the window under the finger.
         _touchModePanStarted = true;
         _touchScrollActive = true;
+        _touchScrollStepPx = _readTouchScrollStep();
         _touchScrollAccX = 0;
         _touchScrollAccY = 0;
         _touchScrollAxis = 0;
+        // Put the remote cursor under the finger, so the wheel events go to
+        // the window there without clicking into it first.
+        await ffi.cursorModel.move(d.localPosition.dx, d.localPosition.dy);
         return;
       }
 
@@ -620,7 +741,7 @@ class _RawTouchGestureDetectorRegionState
       // No idea why we need to set the view style to "" here.
       // bind.sessionSetViewStyle(sessionId: sessionId, value: "");
     }
-    if (!isSpecialHoldDragActive) {
+    if (!isSpecialHoldDragActive && !_nativeTouchBuilt) {
       await inputModel.sendMouse('up', MouseButtons.left);
     }
   }
@@ -638,6 +759,26 @@ class _RawTouchGestureDetectorRegionState
             _mouseScrollIntegral = 0;
           }
         };
+
+  // Native touch: single-finger input goes through the Listener in build();
+  // only the two-finger zoom stays a gesture.
+  makeNativeTouchGestures() {
+    return <Type, GestureRecognizerFactory>{
+      CustomTouchGestureRecognizer:
+          GestureRecognizerFactoryWithHandlers<CustomTouchGestureRecognizer>(
+              () => CustomTouchGestureRecognizer(), (instance) {
+        instance
+          ..onOneFingerPanStart = null
+          ..onOneFingerPanUpdate = null
+          ..onOneFingerPanEnd = null
+          ..onOneFingerPanCancel = null
+          ..onTwoFingerScaleStart = onTwoFingerScaleStart
+          ..onTwoFingerScaleUpdate = onTwoFingerScaleUpdate
+          ..onTwoFingerScaleEnd = onTwoFingerScaleEnd
+          ..onThreeFingerVerticalDragUpdate = null;
+      }),
+    };
+  }
 
   makeGestures(BuildContext context) {
     return <Type, GestureRecognizerFactory>{

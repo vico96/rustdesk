@@ -297,7 +297,9 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("login-wayland-drm-tip", "To access the Wayland login screen, try DRM screen capture or switch it to X11."),
         ("unicode-input-tip", "Capture Unicode text sent by tools such as KeePassXC Auto-Type. Requires input source 1."),
         ("touch-screen-title", "Touch screen (when controlling a remote device)"),
-        ("touch-screen-mode-scroll", "Swipe to scroll. Long press and move to drag or select, long press without moving to right-click"),
+        ("touch-screen-mode-native", "Like a touch screen on the remote PC: swipe scrolls, press and drag selects, exactly as on Windows (the remote PC needs this RustDesk version too)"),
+        ("touch-screen-mode-scroll", "Swipe scrolls with the mouse wheel under the finger (works with any remote PC). Long press and move drags or selects, long press without moving right-clicks"),
+        ("touch-scroll-step-label", "Scroll step: finger distance per mouse wheel notch (smaller = faster)"),
         ("touch-screen-mode-mouse", "Swipe drags with the left mouse button pressed (original behavior)"),
     ].iter().cloned().collect();
 }

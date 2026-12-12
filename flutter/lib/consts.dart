@@ -457,6 +457,9 @@ const kIgnoreDpi = true;
 const String kOptionTouchScreenMode = 'touch-screen-mode';
 const String kTouchScreenModeScroll = 'scroll';
 const String kTouchScreenModeMouse = 'mouse';
+const String kTouchScreenModeNative = 'native';
+const String kOptionTouchScrollStep = 'touch-scroll-step';
+const int kTouchScrollStepDefault = 100;
 
 const Set<PointerDeviceKind> kTouchBasedDeviceKinds = {
   PointerDeviceKind.touch,

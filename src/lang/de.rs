@@ -835,7 +835,9 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("unicode-input-tip", "Unicode-Text erfassen, der von Werkzeugen wie KeePassXC Auto-Type gesendet wird. Erfordert Eingabequelle 1."),
         ("Remote terminal access requires an active desktop session", "Der Fernzugriff auf das Terminal erfordert eine aktive Desktop-Sitzung"),
         ("touch-screen-title", "Touchscreen (beim Steuern eines entfernten Geräts)"),
-        ("touch-screen-mode-scroll", "Wischen scrollt. Lange drücken und bewegen zieht oder markiert, lange drücken ohne Bewegung ist ein Rechtsklick"),
+        ("touch-screen-mode-native", "Wie ein Touchscreen am entfernten PC: Wischen scrollt, Drücken und Ziehen markiert, genau wie unter Windows (der entfernte PC braucht ebenfalls diese RustDesk-Version)"),
+        ("touch-screen-mode-scroll", "Wischen scrollt per Mausrad unter dem Finger (funktioniert mit jedem PC). Lange drücken und bewegen zieht oder markiert, lange drücken ohne Bewegung ist ein Rechtsklick"),
+        ("touch-scroll-step-label", "Scroll-Schritt: Fingerweg pro Mausrad-Raste (kleiner = schneller)"),
         ("touch-screen-mode-mouse", "Wischen zieht mit gedrückter linker Maustaste (bisheriges Verhalten)"),
     ].iter().cloned().collect();
 }

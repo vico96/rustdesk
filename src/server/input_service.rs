@@ -5,7 +5,8 @@ use crate::input::*;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::whiteboard;
 use base::message_proto::{
-    pointer_device_event::Union::TouchEvent, touch_event::Union::ScaleUpdate,
+    pointer_device_event::Union::TouchEvent,
+    touch_event::Union::{PanEnd, PanStart, ScaleUpdate},
 };
 #[cfg(target_os = "macos")]
 use dispatch::Queue;
@@ -1246,6 +1247,17 @@ pub fn handle_pointer_(evt: &PointerDeviceEvent, conn: i32) {
             Some(ScaleUpdate(_scale_evt)) => {
                 #[cfg(target_os = "windows")]
                 handle_scale(_scale_evt.scale);
+            }
+            // Native touch forwarding from desktop clients ("touch-screen-mode" = native):
+            // PanStart carries the absolute position for touch down and every move,
+            // PanEnd lifts the finger. Injected as a real touch contact on Windows.
+            Some(PanStart(_pan)) => {
+                #[cfg(target_os = "windows")]
+                native_touch::move_to(_pan.x, _pan.y);
+            }
+            Some(PanEnd(_pan)) => {
+                #[cfg(target_os = "windows")]
+                native_touch::lift();
             }
             _ => {}
         },
@@ -2828,5 +2840,202 @@ mod peer_abs_sample_tests {
         assert!(s.age_ms < 1_000);
         note_pointer_moved_without_absolute_sample();
         assert_eq!(last_peer_abs_sample(), None);
+    }
+}
+
+
+/// Injects a single real touch contact on Windows (InjectTouchInput), so that a
+/// touch screen on the controlling side behaves exactly like one on this machine:
+/// swipe scrolls in browsers, press-and-drag draws a selection box on the desktop,
+/// press-and-hold opens the context menu, and so on.
+#[cfg(target_os = "windows")]
+mod native_touch {
+    use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    const PT_TOUCH: u32 = 2;
+    const POINTER_FLAG_INRANGE: u32 = 0x0000_0002;
+    const POINTER_FLAG_INCONTACT: u32 = 0x0000_0004;
+    const POINTER_FLAG_DOWN: u32 = 0x0001_0000;
+    const POINTER_FLAG_UPDATE: u32 = 0x0002_0000;
+    const POINTER_FLAG_UP: u32 = 0x0004_0000;
+    const TOUCH_MASK_CONTACTAREA: u32 = 0x0000_0001;
+    const TOUCH_MASK_PRESSURE: u32 = 0x0000_0004;
+    const TOUCH_FEEDBACK_DEFAULT: u32 = 0x1;
+    // Windows cancels an injected contact that is not refreshed; keep it alive.
+    const KEEPALIVE: Duration = Duration::from_millis(80);
+    // Safety net: lift the finger if the controlling side went silent.
+    const STALE_AFTER: Duration = Duration::from_secs(15);
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct PointerInfo {
+        pointer_type: u32,
+        pointer_id: u32,
+        frame_id: u32,
+        pointer_flags: u32,
+        source_device: *mut std::ffi::c_void,
+        hwnd_target: *mut std::ffi::c_void,
+        pt_pixel_location: Point,
+        pt_himetric_location: Point,
+        pt_pixel_location_raw: Point,
+        pt_himetric_location_raw: Point,
+        dw_time: u32,
+        history_count: u32,
+        input_data: i32,
+        dw_key_states: u32,
+        performance_count: u64,
+        button_change_type: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct PointerTouchInfo {
+        pointer_info: PointerInfo,
+        touch_flags: u32,
+        touch_mask: u32,
+        rc_contact: Rect,
+        rc_contact_raw: Rect,
+        orientation: u32,
+        pressure: u32,
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn InitializeTouchInjection(max_count: u32, feedback_mode: u32) -> i32;
+        fn InjectTouchInput(count: u32, contacts: *const PointerTouchInfo) -> i32;
+    }
+
+    enum Cmd {
+        Move(i32, i32),
+        Lift,
+    }
+
+    static SENDER: Mutex<Option<Sender<Cmd>>> = Mutex::new(None);
+
+    fn send(cmd: Cmd) {
+        let mut guard = match SENDER.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        if guard.is_none() {
+            let (tx, rx) = channel::<Cmd>();
+            std::thread::spawn(move || worker(rx));
+            *guard = Some(tx);
+        }
+        if let Some(tx) = guard.as_ref() {
+            if tx.send(cmd).is_err() {
+                *guard = None;
+            }
+        }
+    }
+
+    pub fn move_to(x: i32, y: i32) {
+        send(Cmd::Move(x, y));
+    }
+
+    pub fn lift() {
+        send(Cmd::Lift);
+    }
+
+    fn inject(flags: u32, x: i32, y: i32) -> bool {
+        // SAFETY: plain-old-data structs, zero is a valid bit pattern.
+        let mut info: PointerTouchInfo = unsafe { std::mem::zeroed() };
+        info.pointer_info.pointer_type = PT_TOUCH;
+        info.pointer_info.pointer_id = 0;
+        info.pointer_info.pointer_flags = flags;
+        info.pointer_info.pt_pixel_location = Point { x, y };
+        info.touch_mask = TOUCH_MASK_CONTACTAREA | TOUCH_MASK_PRESSURE;
+        info.rc_contact = Rect {
+            left: x - 2,
+            top: y - 2,
+            right: x + 2,
+            bottom: y + 2,
+        };
+        info.pressure = if flags & POINTER_FLAG_UP != 0 { 0 } else { 512 };
+        let ok = unsafe { InjectTouchInput(1, &info) } != 0;
+        if !ok {
+            log::debug!(
+                "InjectTouchInput failed: flags={:#x}, ({}, {}), err={}",
+                flags,
+                x,
+                y,
+                std::io::Error::last_os_error()
+            );
+        }
+        ok
+    }
+
+    fn worker(rx: std::sync::mpsc::Receiver<Cmd>) {
+        if unsafe { InitializeTouchInjection(1, TOUCH_FEEDBACK_DEFAULT) } == 0 {
+            log::warn!(
+                "InitializeTouchInjection failed: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+        const CONTACT: u32 = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+        let mut down = false;
+        let (mut x, mut y) = (0, 0);
+        let mut last_cmd = Instant::now();
+        loop {
+            let received = if down {
+                rx.recv_timeout(KEEPALIVE)
+            } else {
+                rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            };
+            match received {
+                Ok(Cmd::Move(nx, ny)) => {
+                    last_cmd = Instant::now();
+                    x = nx;
+                    y = ny;
+                    if down {
+                        if !inject(POINTER_FLAG_UPDATE | CONTACT, x, y) {
+                            // The contact was cancelled (e.g. desktop switch); start over.
+                            down = inject(POINTER_FLAG_DOWN | CONTACT, x, y);
+                        }
+                    } else {
+                        down = inject(POINTER_FLAG_DOWN | CONTACT, x, y);
+                    }
+                }
+                Ok(Cmd::Lift) => {
+                    last_cmd = Instant::now();
+                    if down {
+                        inject(POINTER_FLAG_UP, x, y);
+                        down = false;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    if last_cmd.elapsed() > STALE_AFTER {
+                        inject(POINTER_FLAG_UP, x, y);
+                        down = false;
+                    } else if !inject(POINTER_FLAG_UPDATE | CONTACT, x, y) {
+                        down = false;
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    if down {
+                        inject(POINTER_FLAG_UP, x, y);
+                    }
+                    break;
+                }
+            }
+        }
     }
 }
