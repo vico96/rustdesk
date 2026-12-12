@@ -4,6 +4,8 @@ name: Touch-Scroll Build (manuell)
 # Ergebnis: Artefakte (u. a. unsignierte Windows-Version) am Workflow-Lauf.
 on:
   workflow_dispatch:
+  push:
+    branches: [touch-scroll]
 
 jobs:
   build:
