@@ -1290,53 +1290,6 @@ pub fn handle_mouse_(
     }
 }
 
-// Diagnostics for sporadic cursor jumps: log absolute moves that leap far within a short
-// time, and left clicks where the cursor is not where the peer last moved it.
-#[cfg(windows)]
-fn log_mouse_jump(conn: i32, x: i32, y: i32) {
-    const JUMP_PX: i64 = 300;
-    const WITHIN_MS: i64 = 150;
-    let last = LATEST_PEER_INPUT_CURSOR.lock().unwrap().clone();
-    if last.conn != conn {
-        return;
-    }
-    let dt = get_time() - last.time;
-    let (dx, dy) = ((x - last.x) as i64, (y - last.y) as i64);
-    if dt >= 0 && dt <= WITHIN_MS && dx * dx + dy * dy > JUMP_PX * JUMP_PX {
-        log::warn!(
-            "mouse jump: conn {} ({}, {}) -> ({}, {}) within {} ms",
-            conn,
-            last.x,
-            last.y,
-            x,
-            y,
-            dt
-        );
-    }
-}
-
-#[cfg(windows)]
-fn log_click_offset(conn: i32, x: i32, y: i32) {
-    const OFFSET_PX: i64 = 50;
-    let last = LATEST_PEER_INPUT_CURSOR.lock().unwrap().clone();
-    if let Some((cx, cy)) = crate::get_cursor_pos() {
-        let (dx, dy) = ((cx - x) as i64, (cy - y) as i64);
-        if dx * dx + dy * dy > OFFSET_PX * OFFSET_PX {
-            log::warn!(
-                "click offset: conn {} click at ({}, {}), cursor at ({}, {}), last peer move ({}, {}) {} ms ago",
-                conn,
-                x,
-                y,
-                cx,
-                cy,
-                last.x,
-                last.y,
-                get_time() - last.time
-            );
-        }
-    }
-}
-
 pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
     if !active_mouse_(conn) {
         return;
@@ -1392,8 +1345,6 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
             };
             #[cfg(not(target_os = "linux"))]
             let (mx, my) = (evt.x, evt.y);
-            #[cfg(windows)]
-            log_mouse_jump(conn, mx, my);
             en.mouse_move_to(mx, my);
             // Only the uinput point is in the layout space the calibration measures in.
             #[cfg(all(target_os = "linux", feature = "drm"))]
@@ -1439,8 +1390,6 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
         }
         MOUSE_TYPE_DOWN => match buttons {
             MOUSE_BUTTON_LEFT => {
-                #[cfg(windows)]
-                log_click_offset(conn, evt.x, evt.y);
                 allow_err!(en.mouse_down(MouseButton::Left));
             }
             MOUSE_BUTTON_RIGHT => {
