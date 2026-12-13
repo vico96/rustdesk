@@ -135,6 +135,9 @@ lazy_static::lazy_static! {
     pub static ref IS_UAC_RUNNING: Arc<Mutex<bool>> = Default::default();
     pub static ref IS_FOREGROUND_WINDOW_ELEVATED: Arc<Mutex<bool>> = Default::default();
     static ref SCREENSHOTS: Mutex<HashMap<(VideoSource, usize), Screenshot>> = Default::default();
+    // Geometry (x, y, width, height) of the last `SwitchDisplay` message sent per display.
+    // Used to correct a stale message, see `try_broadcast_display_changed()`.
+    static ref LAST_SWITCH_DISPLAY_SENT: Mutex<HashMap<usize, (i32, i32, i32, i32)>> = Default::default();
 }
 
 struct Screenshot {
@@ -1395,9 +1398,14 @@ fn try_broadcast_display_changed(
         (cap.origin.0, cap.origin.1, cap.width, cap.height),
     ) {
         log::info!("Display {} changed", display);
+        let geometry = (display.x, display.y, display.width, display.height);
         if let Some(msg_out) =
             make_display_changed_msg(display_idx, Some(display), VideoSource::Monitor)
         {
+            LAST_SWITCH_DISPLAY_SENT
+                .lock()
+                .unwrap()
+                .insert(display_idx, geometry);
             let msg_out = Arc::new(msg_out);
             sp.send_shared(msg_out.clone());
             // switch display may occur before the first video frame, add snapshot to send to new subscribers
@@ -1406,6 +1414,37 @@ fn try_broadcast_display_changed(
                 Ok(())
             })?;
             bail!("SWITCH");
+        }
+    } else {
+        // The capturer matches the current displays. While monitors wake up, Windows may
+        // report intermediate layouts, and the last `SwitchDisplay` sent can describe one of
+        // them (e.g. x=1600 while the final x is 0). Nothing else corrects it, so the client
+        // keeps a wrong origin and the mouse is offset until it reconnects. Resend the
+        // current geometry on the video channel, after the stale message.
+        let current = (cap.origin.0, cap.origin.1, cap.width as i32, cap.height as i32);
+        let stale = matches!(
+            LAST_SWITCH_DISPLAY_SENT.lock().unwrap().get(&display_idx),
+            Some(last) if *last != current
+        );
+        if stale {
+            if let Some(msg_out) = make_display_changed_msg(display_idx, None, VideoSource::Monitor)
+            {
+                log::info!(
+                    "Resend display {} geometry {:?}, the last one sent was stale",
+                    display_idx,
+                    current
+                );
+                let msg_out = Arc::new(msg_out);
+                sp.send_shared(msg_out.clone());
+                sp.snapshot(move |sps| {
+                    sps.send_shared(msg_out.clone());
+                    Ok(())
+                })?;
+                LAST_SWITCH_DISPLAY_SENT
+                    .lock()
+                    .unwrap()
+                    .insert(display_idx, current);
+            }
         }
     }
     Ok(())
