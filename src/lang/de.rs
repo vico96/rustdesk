@@ -839,5 +839,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("touch-screen-mode-scroll", "Wischen scrollt per Mausrad unter dem Finger (funktioniert mit jedem PC). Lange drücken und bewegen zieht oder markiert, lange drücken ohne Bewegung ist ein Rechtsklick"),
         ("touch-scroll-step-label", "Scroll-Schritt: Fingerweg pro Mausrad-Raste (kleiner = schneller)"),
         ("touch-screen-mode-mouse", "Wischen zieht mit gedrückter linker Maustaste (bisheriges Verhalten)"),
+        ("touchpad-scroll-title", "Touchpad-Scrollen (beim Steuern eines entfernten Geräts)"),
+        ("touchpad-scroll-step-label", "Fingerweg mit zwei Fingern pro Mausrad-Raste (kleiner = schneller)"),
     ].iter().cloned().collect();
 }

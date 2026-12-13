@@ -301,5 +301,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("touch-screen-mode-scroll", "Swipe scrolls with the mouse wheel under the finger (works with any remote PC). Long press and move drags or selects, long press without moving right-clicks"),
         ("touch-scroll-step-label", "Scroll step: finger distance per mouse wheel notch (smaller = faster)"),
         ("touch-screen-mode-mouse", "Swipe drags with the left mouse button pressed (original behavior)"),
+        ("touchpad-scroll-title", "Touchpad scrolling (when controlling a remote device)"),
+        ("touchpad-scroll-step-label", "Two-finger distance per mouse wheel notch (smaller = faster)"),
     ].iter().cloned().collect();
 }

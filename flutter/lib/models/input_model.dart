@@ -464,9 +464,24 @@ class InputModel {
   int _lastWheelTsUs = 0;
   // Fractional wheel deltas (precision touchpad scrolling delivered as mouse
   // wheel, see NoTouchpadDmSubclassProc in the Windows runner) are summed up
-  // and sent as one wheel step per _kWheelStepPx, instead of a full step each.
-  static const double _kWheelStepPx = 20.0;
+  // and sent as one wheel step per kOptionTouchpadScrollStep pixels, instead
+  // of a full step each.
   var _wheelFractionUnsent = Offset.zero;
+  double _wheelStepPx = kTouchpadScrollStepDefault.toDouble();
+  int _wheelStepReadUs = 0;
+
+  // The setting can change in the main window while a session is open, so
+  // it is re-read at most once a second.
+  double _touchpadWheelStep(int nowUs) {
+    if (nowUs - _wheelStepReadUs > 1000000) {
+      _wheelStepReadUs = nowUs;
+      final v = double.tryParse(
+              bind.mainGetLocalOption(key: kOptionTouchpadScrollStep)) ??
+          0;
+      _wheelStepPx = v >= 1 ? v : kTouchpadScrollStepDefault.toDouble();
+    }
+    return _wheelStepPx;
+  }
 
   // Wheel acceleration thresholds.
   static const int _wheelAccelFastThresholdUs = 40000; // 40ms
@@ -2005,7 +2020,10 @@ class InputModel {
       }
       var dx = rawDx.toInt();
       var dy = rawDy.toInt();
-      if (dominantDelta < _kWheelStepPx) {
+      // A real wheel notch is 20 px or more; anything finer comes from a
+      // precision touchpad.
+      if (dominantDelta < 19.5) {
+        final step = _touchpadWheelStep(nowUs);
         final prev = _wheelFractionUnsent;
         var acc = prev + Offset(rawDx, rawDy);
         // Start over when the direction flips or after a pause.
@@ -2014,10 +2032,9 @@ class InputModel {
             (prev.dy * rawDy < 0)) {
           acc = Offset(rawDx, rawDy);
         }
-        final sx = (acc.dx / _kWheelStepPx).truncate();
-        final sy = (acc.dy / _kWheelStepPx).truncate();
-        _wheelFractionUnsent =
-            acc - Offset(sx * _kWheelStepPx, sy * _kWheelStepPx);
+        final sx = (acc.dx / step).truncate();
+        final sy = (acc.dy / step).truncate();
+        _wheelFractionUnsent = acc - Offset(sx * step, sy * step);
         if (sx == 0 && sy == 0) return;
         dx = sx;
         dy = sy;

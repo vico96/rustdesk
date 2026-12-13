@@ -460,6 +460,10 @@ const String kTouchScreenModeMouse = 'mouse';
 const String kTouchScreenModeNative = 'native';
 const String kOptionTouchScrollStep = 'touch-scroll-step';
 const int kTouchScrollStepDefault = 100;
+/// Touchpad two-finger scrolling (arrives as fine mouse wheel deltas on
+/// Windows): logical pixels per wheel notch sent to the peer.
+const String kOptionTouchpadScrollStep = 'touchpad-scroll-step';
+const int kTouchpadScrollStepDefault = 20;
 
 const Set<PointerDeviceKind> kTouchBasedDeviceKinds = {
   PointerDeviceKind.touch,

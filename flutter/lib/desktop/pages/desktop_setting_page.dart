@@ -425,6 +425,7 @@ class _GeneralState extends State<_General> {
         other(),
         if (!bind.isIncomingOnly()) keyboardShortcuts(),
         if (!bind.isIncomingOnly()) touchScreen(),
+        if (!bind.isIncomingOnly() && isWindows) touchpadScroll(),
       ],
     ).marginOnly(bottom: _kListViewBottomMargin);
   }
@@ -550,6 +551,35 @@ class _GeneralState extends State<_General> {
             ),
           ],
         ).marginOnly(left: _kContentHMargin, top: 8, bottom: 4),
+    ]);
+  }
+
+  Widget touchpadScroll() {
+    const stepKeys = ['5', '10', '15', '20', '30', '40', '60', '80'];
+    const stepDefault = '$kTouchpadScrollStepDefault';
+    var stepCurrent = bind.mainGetLocalOption(key: kOptionTouchpadScrollStep);
+    if (!stepKeys.contains(stepCurrent)) stepCurrent = stepDefault;
+    return _Card(title: 'touchpad-scroll-title', children: [
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(translate('touchpad-scroll-step-label')).marginOnly(bottom: 6),
+          ComboBox(
+            keys: stepKeys,
+            values: stepKeys
+                .map((k) => k == stepDefault
+                    ? '$k px (${translate('Default')})'
+                    : '$k px')
+                .toList(),
+            initialKey: stepCurrent,
+            onChanged: (key) async {
+              await bind.mainSetLocalOption(
+                  key: kOptionTouchpadScrollStep,
+                  value: key == stepDefault ? '' : key);
+            },
+          ),
+        ],
+      ).marginOnly(left: _kContentHMargin, top: 8, bottom: 4),
     ]);
   }
 
