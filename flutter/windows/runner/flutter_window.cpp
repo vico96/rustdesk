@@ -13,6 +13,8 @@
 #include <flutter/standard_method_codec.h>
 
 #include <windows.h>
+#include <commctrl.h>
+#pragma comment(lib, "comctl32.lib")
 
 #include <optional>
 #include <memory>
@@ -78,6 +80,31 @@ void ForceChildRefresh(HWND child) {
                SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_FRAMECHANGED);
   SetWindowPos(child, nullptr, 0, 0, width, height,
                SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_FRAMECHANGED);
+}
+
+#ifndef DM_POINTERHITTEST
+#define DM_POINTERHITTEST 0x0250
+#endif
+
+// Precision touchpads: the Flutter embedder claims every touchpad contact for
+// DirectManipulation (to get pan/zoom gestures). In the remote session window
+// this makes a tap shortly after a fast move send a pointer jump of a few
+// hundred pixels to the peer, which never happens in plain Win32 windows.
+// Not answering the hit test leaves the touchpad to Windows' default handling:
+// the cursor moves as usual and two-finger scrolling arrives as mouse wheel.
+constexpr UINT_PTR kNoTouchpadDmSubclassId = 0x7DA1;
+
+LRESULT CALLBACK NoTouchpadDmSubclassProc(HWND hwnd, UINT message,
+                                          WPARAM wparam, LPARAM lparam,
+                                          UINT_PTR, DWORD_PTR) {
+  if (message == DM_POINTERHITTEST) {
+    return DefWindowProc(hwnd, message, wparam, lparam);
+  }
+  if (message == WM_NCDESTROY) {
+    RemoveWindowSubclass(hwnd, NoTouchpadDmSubclassProc,
+                         kNoTouchpadDmSubclassId);
+  }
+  return DefSubclassProc(hwnd, message, wparam, lparam);
 }
 
 }  // namespace
@@ -153,6 +180,12 @@ bool FlutterWindow::OnCreate() {
         registry->GetRegistrarForPlugin("TextureRgbaRendererPlugin"));
     FlutterGpuTextureRendererPluginCApiRegisterWithRegistrar(
         registry->GetRegistrarForPlugin("FlutterGpuTextureRendererPluginCApi"));
+    if (auto *view = flutter_view_controller->view()) {
+      if (HWND child = view->GetNativeWindow()) {
+        SetWindowSubclass(child, NoTouchpadDmSubclassProc,
+                          kNoTouchpadDmSubclassId, 0);
+      }
+    }
   });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 

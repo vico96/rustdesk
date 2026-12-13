@@ -462,6 +462,11 @@ class InputModel {
   int _pressedMouseButtons = 0;
   Offset lastMousePos = Offset.zero;
   int _lastWheelTsUs = 0;
+  // Fractional wheel deltas (precision touchpad scrolling delivered as mouse
+  // wheel, see NoTouchpadDmSubclassProc in the Windows runner) are summed up
+  // and sent as one wheel step per _kWheelStepPx, instead of a full step each.
+  static const double _kWheelStepPx = 20.0;
+  var _wheelFractionUnsent = Offset.zero;
 
   // Wheel acceleration thresholds.
   static const int _wheelAccelFastThresholdUs = 40000; // 40ms
@@ -2000,6 +2005,33 @@ class InputModel {
       }
       var dx = rawDx.toInt();
       var dy = rawDy.toInt();
+      if (dominantDelta < _kWheelStepPx) {
+        final prev = _wheelFractionUnsent;
+        var acc = prev + Offset(rawDx, rawDy);
+        // Start over when the direction flips or after a pause.
+        if (dtUs > 300000 ||
+            (prev.dx * rawDx < 0) ||
+            (prev.dy * rawDy < 0)) {
+          acc = Offset(rawDx, rawDy);
+        }
+        final sx = (acc.dx / _kWheelStepPx).truncate();
+        final sy = (acc.dy / _kWheelStepPx).truncate();
+        _wheelFractionUnsent =
+            acc - Offset(sx * _kWheelStepPx, sy * _kWheelStepPx);
+        if (sx == 0 && sy == 0) return;
+        dx = sx;
+        dy = sy;
+        if (dx.abs() > dy.abs()) {
+          dy = 0;
+        } else {
+          dx = 0;
+        }
+        bind.sessionSendMouse(
+            sessionId: sessionId,
+            msg: '{"type": "wheel", "x": "${-dx}", "y": "${-dy}"}');
+        return;
+      }
+      _wheelFractionUnsent = Offset.zero;
       if (rawDx.abs() > rawDy.abs()) {
         dy = 0;
       } else {
